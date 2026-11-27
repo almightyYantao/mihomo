@@ -6,6 +6,7 @@ import (
 	"net"
 
 	"github.com/metacubex/mihomo/component/ca"
+	"github.com/metacubex/mihomo/component/deviceproof"
 	"github.com/metacubex/mihomo/component/ech"
 	tlsC "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/mihomo/transport/jls"
@@ -32,6 +33,11 @@ type TLSConfig struct {
 	Reality           *tlsC.RealityConfig
 	TLSMirror         *tlsmirror.Config
 	TLSMirrorDialer   tlsmirror.EnrollmentDialer
+
+	// DeviceProof sends LB Connect's handshake device proof right after the
+	// TLS handshake. DeviceProofNodeID is the node identifier signed into it.
+	DeviceProof       bool
+	DeviceProofNodeID string
 }
 
 func (cfg *TLSConfig) ToStdConfig() (*tls.Config, error) {
@@ -49,6 +55,11 @@ func (cfg *TLSConfig) ToStdConfig() (*tls.Config, error) {
 }
 
 func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn, error) {
+	if cfg.DeviceProof && (cfg.ShadowTLS != nil || cfg.Restls != nil || cfg.JLS != nil || cfg.TLSMirror != nil || cfg.Reality != nil) {
+		// These transports do not expose a TLS exporter to bind the proof to.
+		// Refuse rather than connect without one.
+		return nil, errors.New("device-proof is only supported over plain TLS")
+	}
 	if cfg.ShadowTLS != nil {
 		alpn := cfg.NextProtos
 		if alpn == nil {
@@ -125,6 +136,12 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
 		if err != nil {
 			return nil, err
 		}
+		if cfg.DeviceProof {
+			state := tlsConn.ConnectionState()
+			if err = sendDeviceProof(tlsConn, cfg.DeviceProofNodeID, state.ExportKeyingMaterial); err != nil {
+				return nil, err
+			}
+		}
 		return tlsConn, nil
 	}
 	if cfg.Reality != nil {
@@ -139,5 +156,32 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
 	tlsConn := tls.Client(conn, tlsConfig)
 
 	err = tlsConn.HandshakeContext(ctx)
-	return tlsConn, err
+	if err != nil {
+		return nil, err
+	}
+	if cfg.DeviceProof {
+		state := tlsConn.ConnectionState()
+		if err = sendDeviceProof(tlsConn, cfg.DeviceProofNodeID, state.ExportKeyingMaterial); err != nil {
+			return nil, err
+		}
+	}
+	return tlsConn, nil
+}
+
+// sendDeviceProof writes the handshake device proof as the first application
+// data on a freshly established TLS connection. Any failure closes the
+// connection: a proxy marked device-proof must never be used without one.
+func sendDeviceProof(conn net.Conn, nodeID string, exportKeyingMaterial func(label string, context []byte, length int) ([]byte, error)) error {
+	exporter, err := exportKeyingMaterial(deviceproof.ExporterLabel, nil, deviceproof.ExporterLen)
+	if err == nil {
+		var preamble []byte
+		if preamble, err = deviceproof.Preamble(nodeID, exporter); err == nil {
+			_, err = conn.Write(preamble)
+		}
+	}
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	return nil
 }
