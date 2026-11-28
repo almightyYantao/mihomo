@@ -97,6 +97,16 @@ func PublicKey() (string, error) {
 	return b64.EncodeToString(ephemPub), nil
 }
 
+// ErrNoCert means this process has no usable connection certificate.
+//
+// It is not a reason to refuse the dial. Whether a connection without a proof
+// is acceptable is the node's call: a node in report mode only records it,
+// and a node in enforce mode lets through the users the panel exempted
+// (third-party-client allowlist). Refusing here would cut off every client
+// that has not enrolled a device key yet (platforms without the enrollment
+// code, or a build with it switched off) the moment a node leaves "off".
+var ErrNoCert = errors.New("device proof: no connection certificate")
+
 // Status reports whether a certificate is installed and when it expires
 // (unix seconds, 0 when none).
 func Status() (hasCert bool, exp int64) {
@@ -147,19 +157,19 @@ func SetCert(c string) error {
 }
 
 // Preamble builds the bytes to send right after the TLS handshake on a
-// connection whose TLS exporter value is exporter. It fails when no valid
-// certificate is installed; callers must then fail the dial rather than
-// connect without a proof.
+// connection whose TLS exporter value is exporter. It returns ErrNoCert when
+// no valid certificate is installed; the caller then connects without a
+// proof and leaves the decision to the node (see ErrNoCert).
 func Preamble(nodeID string, exporter []byte) ([]byte, error) {
 	mu.RLock()
 	c, exp, priv := cert, certExp, ephemPriv
 	mu.RUnlock()
 	if c == "" {
-		return nil, errors.New("device proof: no connection certificate installed")
+		return nil, fmt.Errorf("%w: none installed", ErrNoCert)
 	}
 	t := now()
 	if t.Unix() >= exp {
-		return nil, errors.New("device proof: connection certificate expired")
+		return nil, fmt.Errorf("%w: expired", ErrNoCert)
 	}
 	nonce := make([]byte, nonceLen)
 	if _, err := rand.Read(nonce); err != nil {
