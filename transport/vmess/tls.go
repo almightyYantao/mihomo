@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
+	"time"
 
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/deviceproof"
 	"github.com/metacubex/mihomo/component/ech"
 	tlsC "github.com/metacubex/mihomo/component/tls"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/transport/jls"
 	"github.com/metacubex/mihomo/transport/restls"
 	"github.com/metacubex/mihomo/transport/shadowtls"
@@ -179,9 +182,27 @@ func sendDeviceProof(conn net.Conn, nodeID string, exportKeyingMaterial func(lab
 			_, err = conn.Write(preamble)
 		}
 	}
+	if errors.Is(err, deviceproof.ErrNoCert) {
+		// Connect without a proof and let the node decide; see ErrNoCert.
+		warnNoDeviceCert(err)
+		return nil
+	}
 	if err != nil {
 		_ = conn.Close()
 		return err
 	}
 	return nil
+}
+
+var lastNoDeviceCertWarn atomic.Int64
+
+// warnNoDeviceCert logs at most once a minute: this fires on every new TLS
+// session, and a client that never enrolls would otherwise flood the log.
+func warnNoDeviceCert(err error) {
+	now := time.Now().Unix()
+	last := lastNoDeviceCertWarn.Load()
+	if now-last < 60 || !lastNoDeviceCertWarn.CompareAndSwap(last, now) {
+		return
+	}
+	log.Warnln("[DeviceProof] connecting without a proof: %v", err)
 }

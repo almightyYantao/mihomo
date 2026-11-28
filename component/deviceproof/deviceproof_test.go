@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -28,8 +29,8 @@ func reset() {
 
 func TestPreambleNeedsCertificate(t *testing.T) {
 	reset()
-	if _, err := Preamble("n", make([]byte, ExporterLen)); err == nil {
-		t.Fatal("built a preamble with no certificate installed")
+	if _, err := Preamble("n", make([]byte, ExporterLen)); !errors.Is(err, ErrNoCert) {
+		t.Fatalf("want ErrNoCert with no certificate installed, got %v", err)
 	}
 }
 
@@ -85,8 +86,8 @@ func TestPreambleSignsWithEphemeralKeyAndStopsAtExpiry(t *testing.T) {
 	}
 
 	now = func() time.Time { return time.Now().Add(2 * time.Minute) }
-	if _, err := Preamble("node-1", exporter); err == nil {
-		t.Fatal("built a preamble after the certificate expired")
+	if _, err := Preamble("node-1", exporter); !errors.Is(err, ErrNoCert) {
+		t.Fatalf("want ErrNoCert after the certificate expired, got %v", err)
 	}
 }
 
