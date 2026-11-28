@@ -47,7 +47,12 @@ type AnyTLSOption struct {
 	IdleSessionCheckInterval int              `proxy:"idle-session-check-interval,omitempty"`
 	IdleSessionTimeout       int              `proxy:"idle-session-timeout,omitempty"`
 	MinIdleSession           int              `proxy:"min-idle-session,omitempty"`
-	DisableReuse             bool             `proxy:"disable-reuse,omitempty"`
+	// DeviceProof makes every TLS session to this node open with LB Connect's
+	// handshake device proof. AnyTLS multiplexes streams over a session, so
+	// the proof is paid once per session, not once per request.
+	DeviceProof       bool   `proxy:"device-proof,omitempty"`
+	DeviceProofNodeID string `proxy:"device-proof-node-id,omitempty"`
+	DisableReuse      bool   `proxy:"disable-reuse,omitempty"`
 }
 
 func (t *AnyTLS) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
@@ -162,6 +167,8 @@ func NewAnyTLS(option AnyTLSOption) (*AnyTLS, error) {
 		ECH:               echConfig,
 		ShadowTLS:         shadowTLSConfig,
 		Restls:            restlsConfig,
+		DeviceProof:       option.DeviceProof,
+		DeviceProofNodeID: option.DeviceProofNodeID,
 		JLS:               jlsConfig,
 	}
 	if tlsConfig.Host == "" {

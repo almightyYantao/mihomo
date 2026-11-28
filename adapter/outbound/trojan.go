@@ -66,6 +66,10 @@ type TrojanOption struct {
 	WSOpts            WSOptions        `proxy:"ws-opts,omitempty"`
 	SSOpts            TrojanSSOption   `proxy:"ss-opts,omitempty"`
 	ClientFingerprint string           `proxy:"client-fingerprint,omitempty"`
+	// DeviceProof makes every TLS connection to this node carry LB Connect's
+	// handshake device proof. Only the plain TCP+TLS network is supported.
+	DeviceProof       bool   `proxy:"device-proof,omitempty"`
+	DeviceProofNodeID string `proxy:"device-proof-node-id,omitempty"`
 }
 
 // TrojanSSOption from https://github.com/p4gefau1t/trojan-go/blob/v0.10.6/tunnel/shadowsocks/config.go#L5
@@ -168,6 +172,8 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
 			Restls:            t.restlsConfig,
 			JLS:               t.jlsConfig,
 			Reality:           t.realityConfig,
+			DeviceProof:       t.option.DeviceProof,
+			DeviceProofNodeID: t.option.DeviceProofNodeID,
 		})
 	}
 	if err != nil {
