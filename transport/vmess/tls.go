@@ -18,6 +18,7 @@ import (
 	"github.com/metacubex/mihomo/transport/tlsmirror"
 
 	"github.com/metacubex/tls"
+	utls "github.com/metacubex/utls"
 )
 
 type TLSConfig struct {
@@ -135,6 +136,13 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
 			return nil, err
 		}
 		tlsConn := tlsC.UClient(conn, tlsConfig, clientFingerprint)
+		if cfg.DeviceProof {
+			// The browser presets allow one renegotiation, and a TLS connection that may
+			// renegotiate refuses ExportKeyingMaterial, which the proof is bound to.
+			if err = disableRenegotiation(tlsConn); err != nil {
+				return nil, err
+			}
+		}
 		err = tlsConn.HandshakeContext(ctx)
 		if err != nil {
 			return nil, err
@@ -169,6 +177,24 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
 		}
 	}
 	return tlsConn, nil
+}
+
+// disableRenegotiation builds the fingerprint's ClientHello and turns its
+// renegotiation_info extension to RenegotiateNever. uTLS still sends the extension
+// (and SecureRenegotiationSupported stays as the preset set it), so the ClientHello
+// on the wire is unchanged; only the client's own willingness to renegotiate goes,
+// which is what lets ExportKeyingMaterial answer. The handshake keeps the built
+// ClientHello and applies the extensions again.
+func disableRenegotiation(uconn *utls.UConn) error {
+	if err := uconn.BuildHandshakeState(); err != nil {
+		return err
+	}
+	for _, ext := range uconn.Extensions {
+		if r, ok := ext.(*utls.RenegotiationInfoExtension); ok {
+			r.Renegotiation = utls.RenegotiateNever
+		}
+	}
+	return uconn.ApplyConfig()
 }
 
 // sendDeviceProof writes the handshake device proof as the first application
